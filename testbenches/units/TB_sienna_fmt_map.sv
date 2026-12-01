@@ -17,7 +17,7 @@ module TB_sienna_fmt_map;
 
 `ifdef FMT_INT8
   localparam string WANT_NAME = "int8";
-  localparam int WANT[16] = '{8, 32, 32, 32, 16, 4, 1, 3, 0, 11, 10, 0, 0, 1, 1, 3};  // widths, latencies, the HAS_ flags, POST_MUL_LATENCY
+  localparam int WANT[16] = '{8, 32, 32, 32, 16, 4, 1, 3, 0, 11, 11, 0, 0, 1, 1, 3};  // widths, latencies, the HAS_ flags, POST_MUL_LATENCY
   localparam int WANT_LOWEST = 32'h80, WANT_ONE = 1;
   localparam int WANT_BITS[5] = '{67, 54, 110, 83, 30};  // lane_params_t, requant_params_t, add_params_t, lane_entry_t, requant_scale_t
   localparam int WANT_KEEP = 1;  // DROPOUT_KEEP_SCALE, unused in int8
