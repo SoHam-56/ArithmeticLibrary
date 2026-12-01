@@ -626,6 +626,7 @@ FM_POINTS = mul_fp32|fp32|mul|| \
          mul_int8_o16|int8|mul|| \
          mul_int8_o32|int8|mul|-GMUL_EXT_DATA_WIDTH=32|-GEXT_DATA_WIDTH=32 \
          add_fp32|fp32|add|| add_bf16|bf16|add|| add_bf16_w16|bf16|add|-GADD_DATA_WIDTH=16|-GDATA_WIDTH=16 \
+         add_mesh_fp32|fp32|add|-GADD_MESH=1|-GMESH=1 add_mesh_bf16|bf16|add|-GADD_MESH=1|-GMESH=1 \
          add_int8|int8|add|| \
          cmp_fp32|fp32|cmp|| cmp_bf16|bf16|cmp|| cmp_int8|int8|cmp|| \
          relu_fp32|fp32|relu|| relu_bf16|bf16|relu|| relu_int8|int8|relu||
@@ -780,7 +781,8 @@ fmt-controls:
 	$(call bad_width,int8,fmt_add,-GDATA_WIDTH=8,fmt_add: int8 adds at the accumulator width)
 
 # ── mutants (testbenches/top/mutants.list): y must fail TB_fmt (words or cycles) and the true-function sweep, n TB_fmt, s the sweep (params_random
-# for the units with parameter sets); a mutant's copies keep the old layout: src/ the wrappers, pkg/ the package, tops/ fmt_tops.sv ──
+# for the units with parameter sets; "mesh" in the sizes runs TB_fmt with ADD_MESH, TB_fmt only); a mutant's copies keep the old layout: src/ the
+# wrappers, pkg/ the package, tops/ fmt_tops.sv ──
 fmt-mutants:
 	@caught=0; total=0; while IFS='|' read -r name f kind file expr sizes sw; do case "$$name" in ''|'#'*) continue;; esac; total=$$((total + 1)); \
 	  d=$(FM_V)/mut_$$name; rm -rf $$d; mkdir -p $$d/src $$d/pkg $$d/tops; cp $(FM_WRAPPERS) $$d/src/; cp $(PKG) $$d/pkg/; cp $(FM_TOPS) $$d/tops/; \
@@ -789,10 +791,11 @@ fmt-mutants:
 	  cp $$tgt $$tgt.orig; sed -i "$$expr" $$tgt; if cmp -s $$tgt $$tgt.orig; then echo "mutant $$name FAIL: the sed changed nothing"; exit 1; fi; \
 	  src="$$d/pkg/sienna_fmt_pkg.sv $(FM_UNITS) $(FM_GENERIC) $(FM_EQ_ONLY) $$d/src/fmt_mul.sv $$d/src/fmt_add.sv $$d/tops/fmt_tops.sv"; F=$$(echo $$f | tr a-z A-Z); \
 	  if [ -n "$$urel" ]; then n=""; for w in $$src; do [ "$$w" = "$(ROOT)/$$urel" ] && w=$$tgt; n="$$n $$w"; done; src=$$n; fi; \
-	  set -- $$sizes; tbg=""; swg=""; pw=""; \
+	  mg=""; case " $$sizes " in *" mesh "*) mg="-GADD_MESH=1"; sizes=$$(echo $$sizes | sed 's/mesh//');; esac; \
+	  set -- $$sizes; tbg="$$mg"; swg=""; pw=""; \
 	  if [ -n "$$1" ]; then case $$kind in \
 	    mul) tbg="-GMUL_DATA_WIDTH=$$1 -GMUL_EXT_DATA_WIDTH=$$2"; swg="-GDATA_WIDTH=$$1 -GEXT_DATA_WIDTH=$$2"; pw="--data-width $$1 --ext-data-width $$2";; \
-	    add) tbg="-GADD_DATA_WIDTH=$$1"; swg="-GDATA_WIDTH=$$1"; pw="--data-width $$1";; esac; fi; \
+	    add) tbg="$$mg -GADD_DATA_WIDTH=$$1"; swg="-GDATA_WIDTH=$$1"; pw="--data-width $$1";; esac; fi; \
 	  if [ "$$sw" != s ]; then \
 	  if verilator $(FM_FLAGS0) -I$(SRC)/fmt +define+FMT_$$F -GKIND="\"$$kind\"" $$tbg --top-module TB_fmt --Mdir $$d/tb $$src $(TBT)/TB_fmt.sv \
 	      -o sim > $$d/build.log 2>&1; then $$d/tb/sim +N=20000 +SEED=3 > $$d/run.log 2>&1; else echo "BUILD FAILED" > $$d/run.log; fi; \

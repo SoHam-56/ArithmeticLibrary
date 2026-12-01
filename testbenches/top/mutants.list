@@ -1,6 +1,10 @@
 # name|fmt|kind|file (src/<f>: a wrapper, pkg: sienna_fmt_pkg.sv, tops: fmt_tops.sv, unit:<path>: a unit's source)|sed expression|DATA_WIDTH EXT_DATA_WIDTH (blank: the defaults)|y: TB_fmt and the
 # true-function sweep must both fail, n: TB_fmt, s: the sweep only (the units with no wrapper)
-add_is_mul|bf16|add|src/fmt_add.sv|s/    fp32Adder #(.CARRY_SELECT(CARRY_SELECT)) ADD/    fp32Multiplier ADD/||y
+add_is_mul|bf16|add|src/fmt_add.sv|s/    fp32Adder #(.SPLIT_SUM(MESH)) ADD/    fp32Multiplier ADD/||y
+add_mesh_unsplit|fp32|add|src/fmt_add.sv|s/    fp32Adder #(.SPLIT_SUM(MESH)) ADD/    fp32Adder #(.SPLIT_SUM(1'b0)) ADD/|mesh|n
+add_mesh_lat|bf16|add|pkg|s/localparam int ADD_LATENCY = 8;/localparam int ADD_LATENCY = 9;/|mesh|n
+add_mesh_carry_lost|fp32|add|unit:src/adders/fp32Adder.sv|s/+ 14'(s3a_lo\[14\]);/;/|mesh|n
+add_mesh_meta_early|bf16|add|unit:src/adders/fp32Adder.sv|s/      s3_meta <= SPLIT_SUM ? s3a_meta : s2_meta;/      s3_meta <= s2_meta;/|mesh|n
 mul_widen_lat|bf16|mul|pkg|s/localparam int MUL_LATENCY = 5;  \/\/ bf16WideMultiplier/localparam int MUL_LATENCY = 6;  \/\/ bf16WideMultiplier/|16 32|n
 mul_lane_lat|fp32|mul|pkg|s/localparam int LANE_MUL_LATENCY = 10;/localparam int LANE_MUL_LATENCY = 9;/; s/localparam int MUL_LATENCY = 11;/localparam int MUL_LATENCY = 10;/||n
 add_lat_int8|int8|add|pkg|s/localparam int ADD_LATENCY = 1;  \/\/ fmt_add: int32Adder/localparam int ADD_LATENCY = 2;/||n

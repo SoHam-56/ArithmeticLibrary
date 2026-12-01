@@ -55,7 +55,7 @@ def mutant_total():
 
 
 MUTANT_TOTAL = mutant_total()
-FMT_POINTS = ("mul_fp32", "mul_bf16_o16", "mul_bf16_o32", "mul_int8_o16", "mul_int8_o32", "add_fp32", "add_bf16", "add_bf16_w16", "add_int8",
+FMT_POINTS = ("mul_fp32", "mul_bf16_o16", "mul_bf16_o32", "mul_int8_o16", "mul_int8_o32", "add_fp32", "add_bf16", "add_bf16_w16", "add_mesh_fp32", "add_mesh_bf16", "add_int8",
               "cmp_fp32", "cmp_bf16", "cmp_int8", "relu_fp32", "relu_bf16", "relu_int8")  # fmt_mul and fmt_add at every width, fmt_greater_than and fmt_relu, per define
 POINTS += [("fmt", p, TB + (rf"^lint \S+ {p}: 0 library warnings, 0 new unit warnings \(\d+ in the recorded baseline\), 0 unplaced warnings, 0 errors$",), TB_BAD, True)
            for p in FMT_POINTS]  # lint clean: no warning in new code, none beyond the recorded baseline in the existing units

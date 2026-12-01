@@ -116,7 +116,7 @@ package sienna_fmt_pkg;
   localparam int BIAS_DATA_WIDTH = 16;
   localparam int ACTIVATION_DATA_WIDTH = 16;
   localparam int MUL_LATENCY = 5;  // bf16WideMultiplier (its operands registered; its add and its normalization a stage each)
-  localparam int ADD_LATENCY = 7;  // fp32Adder: seven stages (the compare and the result mux on their own)
+  localparam int ADD_LATENCY = 8;  // the mesh's add (fmt_add MESH): fp32Adder's seven stages and its sum split over two (SPLIT_SUM)
   localparam int LANE_MUL_LATENCY = 4;  // bf16Multiplier (its operands registered: the Horner loop's +1)
   localparam int POST_MUL_LATENCY = 4;  // the float post multiply is the lane multiply
   localparam int LANE_ADD_LATENCY = 7;  // bf16Adder: its operands registered (the Horner loop's +1), the result mux on its own stage
@@ -148,7 +148,7 @@ package sienna_fmt_pkg;
   localparam int BIAS_DATA_WIDTH = 32;
   localparam int ACTIVATION_DATA_WIDTH = 32;
   localparam int MUL_LATENCY = 11;  // the mesh's fp32Multiplier (fmt_mul MESH): the lanes' one with its operands registered
-  localparam int ADD_LATENCY = 7;  // fp32Adder: seven stages (the compare and the result mux on their own)
+  localparam int ADD_LATENCY = 8;  // the mesh's add (fmt_add MESH): fp32Adder's seven stages and its sum split over two (SPLIT_SUM)
   localparam int LANE_MUL_LATENCY = 10;  // the lanes' fp32Multiplier: the Booth sums and the middle term over two cycles each (the Horner loop's +2)
   localparam int POST_MUL_LATENCY = 10;  // the float post multiply is the lane multiply
   localparam int LANE_ADD_LATENCY = 7;  // fp32Adder
@@ -171,9 +171,10 @@ package sienna_fmt_pkg;
   localparam logic [DATA_WIDTH-1:0] DROPOUT_KEEP_SCALE = 32'h40000000;  // 2.0
 `endif
 
-  // fmt_add's latency at data_width: the accumulator add (ACC_DATA_WIDTH) takes ADD_LATENCY, the float lane add LANE_ADD_LATENCY.
+  // fmt_add's latency at data_width without MESH: at ACC_DATA_WIDTH the plain fp32Adder, one stage under the mesh's (int8's int32Adder,
+  // ADD_LATENCY), else the float lane add LANE_ADD_LATENCY. The mesh's add (MESH) takes ADD_LATENCY.
   function automatic int add_latency(input int data_width);
-    return (data_width == ACC_DATA_WIDTH) ? ADD_LATENCY : LANE_ADD_LATENCY;
+    return (data_width != ACC_DATA_WIDTH) ? LANE_ADD_LATENCY : HAS_REQUANT_EPILOGUE ? ADD_LATENCY : ADD_LATENCY - 1;
   endfunction
 
   // fmt_mul's latency from data_width into ext_data_width bits: the mesh product (into ACC_DATA_WIDTH) takes MUL_LATENCY, a lane product LANE_MUL_LATENCY.
