@@ -1,10 +1,12 @@
 `timescale 1ns / 100ps
 
-// Affine int8 requantize: y = clamp(sat10(floor((acc * mult + 2^(shift - 1)) / 2^shift)) + zp, act_min, act_max), 9 stages: the product
-// takes three on intMulPipe (one row per mantissa bit, the carry-save tree registered halfway, one add), since the 32 x 24 product in one
-// cycle, and then in two halves, was the int8 build's worst path; the rounding add, the shift and the 10-bit saturation take one each (the
-// 57-bit add into the barrel shift, then the shift into the saturate, were the next); the clamp compares and the add of zp run side by side
-// on one stage, and the last stage only selects (the compare into the select into the add was 1.17 ns at 45 nm).
+// Affine int8 requantize: y = clamp(sat10(floor((acc * mult + 2^(shift - 1)) / 2^shift)) + zp, act_min, act_max), 11 stages: the operands
+// registered; the product over four on intMulPipe (the rows and two of the tree's seven levels, three, two, then one add); the rounding
+// add; the shift in two (by multiples of 8, then by 0 to 7); the 10-bit saturation; the clamp compares beside the add of zp; the select.
+// At ee4faf2 (9 stages, the product over three) the int8 top's RQ group missed 0.8 ns on most of them (DC, -0.07 to -0.14 ns): s1_acc ->
+// the rows and three levels, the 57-bit shift, and on every small stage the valid enable, a mux on each data flop and a net across all of
+// them. So the data registers here and inside the product load every cycle (the valid chain marks the beats; result_o still holds), the
+// half 2^(shift - 1) is decoded from the registered shift, and the product and the shift take a stage more each.
 module int8Requantizer (
     input  logic               clk_i,
     input  logic               rstn_i,
@@ -23,16 +25,19 @@ module int8Requantizer (
   localparam int ROUNDED_WIDTH = PRODUCT_WIDTH + 1;  // plus the rounding constant, below 2^(MAX_SHIFT - 1)
   localparam logic signed [9:0] SAT_MAX = 10'sd511;  // 10 bits hold every value an int8 zp and clamp can tell apart
   localparam logic signed [9:0] SAT_MIN = -10'sd512;
-  localparam int MUL_STAGES = 3;
+  localparam int MUL_STAGES = 4;
 
   logic s1_v, p_v, s3a_v, s3b_v, s3_v, s4_v;
-  logic [MUL_STAGES-1:0] pv;  // the product's stages
   logic signed [31:0] s1_acc;
   logic [MANTISSA_WIDTH-1:0] s1_mult;
   logic [5:0] s1_shift;
   logic signed [7:0] s1_zp, s1_lo, s1_hi, s3a_zp, s3a_lo, s3a_hi, s3b_zp, s3b_lo, s3b_hi, s3_zp, s3_lo, s3_hi;
   logic [5:0] s3a_shift;
   logic signed [ROUNDED_WIDTH-1:0] s3a_sum;  // the product plus half
+  logic signed [ROUNDED_WIDTH-1:0] s3c_r;  // the rounded product shifted by the shift's multiple of 8
+  logic [2:0] s3c_fine;  // the shift's low three bits, for the second step
+  logic signed [7:0] s3c_zp, s3c_lo, s3c_hi;
+  logic s3c_v;
   logic signed [ROUNDED_WIDTH-1:0] s3b_r;  // the rounded product shifted, before the saturation
   logic signed [8:0] s3_lo_m, s3_hi_m;  // the clamp bounds less zp: r is compared against them, then zp is added
   logic [ROUNDED_WIDTH-1:0] s1_half;  // 2^(shift - 1), 0 at shift 0
@@ -52,41 +57,40 @@ module int8Requantizer (
   always_ff @(posedge clk_i or negedge rstn_i) begin
     if (!rstn_i) begin
       s1_v   <= 1'b0;
-      pv     <= '0;
       s3a_v  <= 1'b0;
+      s3c_v  <= 1'b0;
       s3b_v  <= 1'b0;
       s3_v   <= 1'b0;
       s4_v   <= 1'b0;
       done_o <= 1'b0;
     end else begin
       s1_v   <= valid_i;
-      pv     <= {pv[MUL_STAGES-2:0], s1_v};
       s3a_v  <= p_v;
-      s3b_v  <= s3a_v;
+      s3c_v  <= s3a_v;
+      s3b_v  <= s3c_v;
       s3_v   <= s3b_v;
       s4_v   <= s3_v;
       done_o <= s4_v;
     end
   end
 
-  // Stage 1: the operands, and the rounding constant decoded from the shift.
-  always_ff @(posedge clk_i)
-    if (valid_i) begin
-      s1_acc   <= acc_i;
-      s1_mult  <= mult_i;
-      s1_shift <= shift_i;
-      s1_half  <= (shift_i == 6'd0) ? '0 : (ROUNDED_WIDTH'(1) << (shift_i - 6'd1));
-      s1_zp    <= zp_i;
-      s1_lo    <= act_min_i;
-      s1_hi    <= act_max_i;
-    end
+  // Stage 1: the operands as they arrive. Data registers from here to the select load every cycle; only s*_v say which hold a beat.
+  always_ff @(posedge clk_i) begin
+    s1_acc   <= acc_i;
+    s1_mult  <= mult_i;
+    s1_shift <= shift_i;
+    s1_zp    <= zp_i;
+    s1_lo    <= act_min_i;
+    s1_hi    <= act_max_i;
+  end
+  assign s1_half = (s1_shift == 6'd0) ? '0 : (ROUNDED_WIDTH'(1) << (s1_shift - 6'd1));  // the rounding constant, beside the product's first stage
 
   // Stage 2: the signed accumulator times the unsigned mantissa (a zero bit above it), exact in PRODUCT_WIDTH bits.
-  intMulPipe #(.AW(32), .BW(MANTISSA_WIDTH + 1), .STAGES(MUL_STAGES)) MUL (
+  intMulPipe #(.AW(32), .BW(MANTISSA_WIDTH + 1), .STAGES(MUL_STAGES), .S1_LEVELS(2), .S2_LEVELS(3), .INNER_EN(1'b0)) MUL (
       .clk_i(clk_i), .rstn_i(rstn_i), .valid_i(s1_v), .a_i(s1_acc), .b_i({1'b0, s1_mult}), .result_o(s2_wide), .done_o(p_v));
   assign s2_prod = s2_wide[PRODUCT_WIDTH-1:0];
   always_ff @(posedge clk_i) begin
-    if (s1_v) begin
+    begin
       d_shift[0] <= s1_shift;
       d_half[0]  <= s1_half;
       d_zp[0]    <= s1_zp;
@@ -94,7 +98,7 @@ module int8Requantizer (
       d_hi[0]    <= s1_hi;
     end
     for (int i = 1; i < MUL_STAGES; i++)
-      if (pv[i-1]) begin
+      begin
         d_shift[i] <= d_shift[i-1];
         d_half[i]  <= d_half[i-1];
         d_zp[i]    <= d_zp[i-1];
@@ -105,7 +109,7 @@ module int8Requantizer (
 
   // Stage 3a: round half up: the product plus half, exact.
   always_ff @(posedge clk_i)
-    if (p_v) begin
+    begin
       s3a_sum   <= $signed({s2_prod[PRODUCT_WIDTH-1], s2_prod}) + $signed(d_half[MUL_STAGES-1]);
       s3a_shift <= d_shift[MUL_STAGES-1];
       s3a_zp    <= d_zp[MUL_STAGES-1];
@@ -113,18 +117,24 @@ module int8Requantizer (
       s3a_hi    <= d_hi[MUL_STAGES-1];
     end
 
-  // Stage 3b: arithmetic right shift (floor).
-  always_ff @(posedge clk_i)
-    if (s3a_v) begin
-      s3b_r  <= s3a_sum >>> s3a_shift;
-      s3b_zp <= s3a_zp;
-      s3b_lo <= s3a_lo;
-      s3b_hi <= s3a_hi;
-    end
+  // Stages 3c and 3b: arithmetic right shift (floor), by the shift's multiple of 8, then by its low three bits; the same floor as one shift.
+  always_ff @(posedge clk_i) begin
+    s3c_r    <= s3a_sum >>> {s3a_shift[5:3], 3'b000};
+    s3c_fine <= s3a_shift[2:0];
+    s3c_zp   <= s3a_zp;
+    s3c_lo   <= s3a_lo;
+    s3c_hi   <= s3a_hi;
+  end
+  always_ff @(posedge clk_i) begin
+    s3b_r  <= s3c_r >>> s3c_fine;
+    s3b_zp <= s3c_zp;
+    s3b_lo <= s3c_lo;
+    s3b_hi <= s3c_hi;
+  end
 
   // Stage 3c: saturate to 10 bits; the clamp bounds less zp, so the next stage compares as it adds.
   always_ff @(posedge clk_i)
-    if (s3b_v) begin
+    begin
       if (s3b_r > ROUNDED_WIDTH'(SAT_MAX)) s3_r <= SAT_MAX;
       else if (s3b_r < ROUNDED_WIDTH'(SAT_MIN)) s3_r <= SAT_MIN;
       else s3_r <= s3b_r[9:0];
@@ -138,7 +148,7 @@ module int8Requantizer (
   // Stage 4: the clamp compares beside the add of zp: y = r + zp clamped to [act_min, act_max] is act_min where r < act_min - zp, act_max
   // where r > act_max - zp, else r + zp (the same integers as adding first: no term exceeds 10 bits, and every case fits int8).
   always_ff @(posedge clk_i)
-    if (s3_v) begin
+    begin
       s4_lt  <= s3_r < 10'(s3_lo_m);
       s4_gt  <= s3_r > 10'(s3_hi_m);
       s4_sum <= 8'(10'(s3_r) + 10'(s3_zp));

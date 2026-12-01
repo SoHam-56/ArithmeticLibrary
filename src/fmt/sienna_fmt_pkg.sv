@@ -51,7 +51,7 @@ package sienna_fmt_pkg;
   localparam int ACT_IN_LATENCY = 8;  // gpnae_act_in: LANE_MUL_LATENCY + 5: q - z_in registered, the rescale product, then round, saturate, classify, base
   localparam int HORNER_STEP_LATENCY = 6;  // one register, then GPNAE's fixedPointMultiplyAdd, 5 cycles (the product over three, the shift, the add)
   localparam int HORNER_COEFFICIENT_LAG = 5;  // c_i is sampled five cycles after valid_i, in fixedPointMultiplyAdd's add stage
-  localparam int REQUANT_LATENCY = 9;  // int8Requantizer: the product over three stages, the rounding add, the shift, the saturation and the clamp compares each on their own, then the select
+  localparam int REQUANT_LATENCY = 11;  // int8Requantizer: the operands, the product over four stages, the rounding add, the shift over two, the saturation, the clamp compares, then the select
   localparam int QUANT_ADD_LATENCY = 10;  // int8QuantizedAdder: the products over two stages, their sum over two, then as the requantizer
   localparam int DROPOUT_SCALE_LATENCY = 0;  // dropout keeps x: the 1/keep factor is in the next layer's scale
   localparam logic [DATA_WIDTH-1:0] LOWEST_VALUE = 8'h80;  // -128
