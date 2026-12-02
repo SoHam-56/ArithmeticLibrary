@@ -233,11 +233,14 @@ common-mem_fatal:
 	[ -n "$$line" ] && echo "mem fatal: fired: $$line" || { echo "mem FAIL: MODE=3: no '$$want'"; tail -20 $$log; exit 1; }
 
 # Pipelined integer multiplier: lint of every use's shape, TB_intMulPipe (corners and random pairs against a_i * b_i) in each of them.
+# A shape is AW_BW_STAGES[_S1_LEVELS[_S2_LEVELS[_INNER_EN]]], x for a parameter left at its default: 32_25_4_2_3_0 is int8Requantizer's
+# MUL, 33_9_3_2_x_0 int8QuantizedAdder's MUL1 and MUL2.
 MP_SRC  = $(SRC)/multipliers/intMulPipe.sv
-MP_CFGS = 8_8_3 16_16_2 24_24_3 24_24_3_2 32_25_3 33_9_2 3_2_2
+MP_CFGS = 8_8_3 16_16_2 24_24_3 24_24_3_2 32_25_3 33_9_2 3_2_2 32_25_4_2_3_0 33_9_3_2_x_0
 MP_RUNS = $(addprefix common-mulpipe_run_,$(MP_CFGS))
-MP_G    = -GAW=$(word 1,$(1)) -GBW=$(word 2,$(1)) -GSTAGES=$(word 3,$(1))$(if $(word 4,$(1)), -GS1_LEVELS=$(word 4,$(1)))
-MP_P    = -pvalue+TB_intMulPipe.AW=$(word 1,$(1)) -pvalue+TB_intMulPipe.BW=$(word 2,$(1)) -pvalue+TB_intMulPipe.STAGES=$(word 3,$(1))$(if $(word 4,$(1)), -pvalue+TB_intMulPipe.S1_LEVELS=$(word 4,$(1)))
+mp_opt  = $(if $(filter-out x,$(3)), $(1)$(2)=$(3))
+MP_G    = -GAW=$(word 1,$(1)) -GBW=$(word 2,$(1)) -GSTAGES=$(word 3,$(1))$(call mp_opt,-G,S1_LEVELS,$(word 4,$(1)))$(call mp_opt,-G,S2_LEVELS,$(word 5,$(1)))$(call mp_opt,-G,INNER_EN,$(word 6,$(1)))
+MP_P    = -pvalue+TB_intMulPipe.AW=$(word 1,$(1)) -pvalue+TB_intMulPipe.BW=$(word 2,$(1)) -pvalue+TB_intMulPipe.STAGES=$(word 3,$(1))$(call mp_opt,-pvalue+TB_intMulPipe.,S1_LEVELS,$(word 4,$(1)))$(call mp_opt,-pvalue+TB_intMulPipe.,S2_LEVELS,$(word 5,$(1)))$(call mp_opt,-pvalue+TB_intMulPipe.,INNER_EN,$(word 6,$(1)))
 MP_BUILD = $(if $(filter vcs,$(SIM)),$(call vcs_build,TB_intMulPipe,$$d,$(MP_SRC) $(TBU)/TB_intMulPipe.sv,$(1)),verilator $(CM_FLAGS) --top-module TB_intMulPipe $(2) --Mdir $$d $(MP_SRC) $(TBU)/TB_intMulPipe.sv -o sim)
 
 common-mulpipe: common-mulpipe_lint $(MP_RUNS)
@@ -247,8 +250,8 @@ common-mulpipe_lint:
 ifeq ($(SIM),vcs)
 	@echo "mulpipe lint: not applicable to VCS (verilator --lint-only -Wall; VCS's +lint=all is the lint points' job)"
 else
-	@w=0; e=0; for cfg in $(MP_CFGS); do set -- $$(echo $$cfg | tr _ ' '); \
-	  verilator --lint-only -Wall -DSYNTHESIS --top-module intMulPipe -GAW=$$1 -GBW=$$2 -GSTAGES=$$3 $$([ -n "$$4" ] && echo -GS1_LEVELS=$$4) $(MP_SRC) > $(ROOT)/Verilator/common/mulpipe_lint.log 2>&1; \
+	@w=0; e=0; for g in $(foreach c,$(MP_CFGS),"$(strip $(call MP_G,$(subst _, ,$(c))))"); do \
+	  verilator --lint-only -Wall -DSYNTHESIS --top-module intMulPipe $$g $(MP_SRC) > $(ROOT)/Verilator/common/mulpipe_lint.log 2>&1; \
 	  w=$$((w + $$(command grep -c '^%Warning' $(ROOT)/Verilator/common/mulpipe_lint.log))); \
 	  e=$$((e + $$(command grep -c '^%Error' $(ROOT)/Verilator/common/mulpipe_lint.log))); \
 	done; \
