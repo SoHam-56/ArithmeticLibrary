@@ -9,7 +9,9 @@
 // half 2^(shift - 1) is decoded from the registered shift, and the product and the shift take a stage more each.
 module int8Requantizer (
     input  logic               clk_i,
+    /* verilator lint_off SYNCASYNCNET */  // the assertions' disable iff (!rstn_i) reads it on clk_i; the registers reset asynchronously
     input  logic               rstn_i,
+    /* verilator lint_on SYNCASYNCNET */
     input  logic               valid_i,
     input  logic signed [31:0] acc_i,      // int32 accumulator of output channel c
     input  logic        [23:0] mult_i,     // unsigned mantissa of the scale S_c = mult * 2^-shift

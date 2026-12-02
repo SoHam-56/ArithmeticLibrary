@@ -9,7 +9,9 @@
 // registered shift.
 module int8QuantizedAdder (
     input  logic               clk_i,
+    /* verilator lint_off SYNCASYNCNET */  // the assertions' disable iff (!rstn_i) reads it on clk_i; the registers reset asynchronously
     input  logic               rstn_i,
+    /* verilator lint_on SYNCASYNCNET */
     input  logic               valid_i,
     input  logic        [7:0]  q1_i,       // input 1's code
     input  logic        [7:0]  q2_i,       // input 2's code
