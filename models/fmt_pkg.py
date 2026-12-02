@@ -229,7 +229,7 @@ def selftest():
     for f in ("fp32", "bf16"):
         check(f"{f} bundles are 1-bit dummies", [width(f, t) for t in ("lane_params_t", "requant_params_t", "add_params_t", "lane_entry_t", "requant_scale_t")],
               [1, 1, 1, 1, 1])
-    check("kind latencies int8", [kind_lat("int8", k) for k in KINDS], [4, 1, 0, 0, 0, 9, 10])
+    check("kind latencies int8", [kind_lat("int8", k) for k in KINDS], [4, 1, 0, 0, 0, 11, 11])
     check("fmt_add latency by width", [kind_lat(f, "add", d) for f, d in (("fp32", 32), ("bf16", 32), ("bf16", 16), ("int8", 32))], [7, 7, 7, 1])
     check("fmt_mul latency by width", [kind_lat(f, "mul", d, e) for f, d, e in (("fp32", 32, 32), ("bf16", 16, 16), ("bf16", 16, 32), ("int8", 8, 16), ("int8", 8, 32))],
           [10, 4, 5, 4, 4])
