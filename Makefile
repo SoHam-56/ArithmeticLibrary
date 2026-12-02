@@ -235,37 +235,45 @@ common-mem_fatal:
 # Pipelined integer multiplier: lint of every use's shape, TB_intMulPipe (corners and random pairs against a_i * b_i) in each of them.
 # A shape is AW_BW_STAGES[_S1_LEVELS[_S2_LEVELS[_INNER_EN]]], x for a parameter left at its default: 32_25_4_2_3_0 is int8Requantizer's
 # MUL, 33_9_3_2_x_0 int8QuantizedAdder's MUL1 and MUL2.
+# MP_DEF names one define for every lint and build (common-mulpipe_dsp: FPGA_DSP, the DSP-slice product) and tags the lines and dirs.
 MP_SRC  = $(SRC)/multipliers/intMulPipe.sv
+MP_DEF ?=
+MP_TAG  = mulpipe$(if $(MP_DEF), $(MP_DEF))
+MP_DIR  = mulpipe$(if $(MP_DEF),_$(MP_DEF))
 MP_CFGS = 8_8_3 16_16_2 24_24_3 24_24_3_2 32_25_3 33_9_2 3_2_2 32_25_4_2_3_0 33_9_3_2_x_0
 MP_RUNS = $(addprefix common-mulpipe_run_,$(MP_CFGS))
 mp_opt  = $(if $(filter-out x,$(3)), $(1)$(2)=$(3))
 MP_G    = -GAW=$(word 1,$(1)) -GBW=$(word 2,$(1)) -GSTAGES=$(word 3,$(1))$(call mp_opt,-G,S1_LEVELS,$(word 4,$(1)))$(call mp_opt,-G,S2_LEVELS,$(word 5,$(1)))$(call mp_opt,-G,INNER_EN,$(word 6,$(1)))
 MP_P    = -pvalue+TB_intMulPipe.AW=$(word 1,$(1)) -pvalue+TB_intMulPipe.BW=$(word 2,$(1)) -pvalue+TB_intMulPipe.STAGES=$(word 3,$(1))$(call mp_opt,-pvalue+TB_intMulPipe.,S1_LEVELS,$(word 4,$(1)))$(call mp_opt,-pvalue+TB_intMulPipe.,S2_LEVELS,$(word 5,$(1)))$(call mp_opt,-pvalue+TB_intMulPipe.,INNER_EN,$(word 6,$(1)))
-MP_BUILD = $(if $(filter vcs,$(SIM)),$(call vcs_build,TB_intMulPipe,$$d,$(MP_SRC) $(TBU)/TB_intMulPipe.sv,$(1)),verilator $(CM_FLAGS) --top-module TB_intMulPipe $(2) --Mdir $$d $(MP_SRC) $(TBU)/TB_intMulPipe.sv -o sim)
+MP_BUILD = $(if $(filter vcs,$(SIM)),$(call vcs_build,TB_intMulPipe,$$d,$(MP_SRC) $(TBU)/TB_intMulPipe.sv,$(1)$(if $(MP_DEF), +define+$(MP_DEF))),verilator $(CM_FLAGS)$(if $(MP_DEF), -D$(MP_DEF)) --top-module TB_intMulPipe $(2) --Mdir $$d $(MP_SRC) $(TBU)/TB_intMulPipe.sv -o sim)
 
 common-mulpipe: common-mulpipe_lint $(MP_RUNS)
-	@echo "mulpipe OK: $(words $(MP_CFGS)) of $(words $(MP_CFGS)) shapes passed"
+	@echo "$(MP_TAG) OK: $(words $(MP_CFGS)) of $(words $(MP_CFGS)) shapes passed"
+
+# The FPGA build's product (FPGA_DSP: a_i * b_i in DSP slices) against the same shapes: every cycle and word must be the tree's.
+common-mulpipe_dsp:
+	@$(MAKE) --no-print-directory common-mulpipe MP_DEF=FPGA_DSP
 
 common-mulpipe_lint:
 ifeq ($(SIM),vcs)
-	@echo "mulpipe lint: not applicable to VCS (verilator --lint-only -Wall; VCS's +lint=all is the lint points' job)"
+	@echo "$(MP_TAG) lint: not applicable to VCS (verilator --lint-only -Wall; VCS's +lint=all is the lint points' job)"
 else
 	@w=0; e=0; for g in $(foreach c,$(MP_CFGS),"$(strip $(call MP_G,$(subst _, ,$(c))))"); do \
-	  verilator --lint-only -Wall -DSYNTHESIS --top-module intMulPipe $$g $(MP_SRC) > $(ROOT)/Verilator/common/mulpipe_lint.log 2>&1; \
-	  w=$$((w + $$(command grep -c '^%Warning' $(ROOT)/Verilator/common/mulpipe_lint.log))); \
-	  e=$$((e + $$(command grep -c '^%Error' $(ROOT)/Verilator/common/mulpipe_lint.log))); \
+	  verilator --lint-only -Wall -DSYNTHESIS$(if $(MP_DEF), -D$(MP_DEF)) --top-module intMulPipe $$g $(MP_SRC) > $(ROOT)/Verilator/common/$(MP_DIR)_lint.log 2>&1; \
+	  w=$$((w + $$(command grep -c '^%Warning' $(ROOT)/Verilator/common/$(MP_DIR)_lint.log))); \
+	  e=$$((e + $$(command grep -c '^%Error' $(ROOT)/Verilator/common/$(MP_DIR)_lint.log))); \
 	done; \
-	echo "mulpipe lint: $$w warnings, $$e errors"; \
-	[ $$w -eq 0 ] && [ $$e -eq 0 ] || { cat $(ROOT)/Verilator/common/mulpipe_lint.log; exit 1; }
+	echo "$(MP_TAG) lint: $$w warnings, $$e errors"; \
+	[ $$w -eq 0 ] && [ $$e -eq 0 ] || { cat $(ROOT)/Verilator/common/$(MP_DIR)_lint.log; exit 1; }
 endif
 
 $(MP_RUNS): common-mulpipe_run_%:
-	@c=$*; d=$(CM_V)/mulpipe_$$c; rm -rf $$d; mkdir -p $(CM_V); set -- $$(echo $$c | tr _ ' '); \
+	@c=$*; d=$(CM_V)/$(MP_DIR)_$$c; rm -rf $$d; mkdir -p $(CM_V); set -- $$(echo $$c | tr _ ' '); \
 	$(call MP_BUILD,$(call MP_P,$(subst _, ,$*)),$(call MP_G,$(subst _, ,$*))) > $$d.build.log 2>&1 \
-	  || { echo "mulpipe FAIL: $$c: BUILD FAILED"; tail -20 $$d.build.log; exit 1; }; \
+	  || { echo "$(MP_TAG) FAIL: $$c: BUILD FAILED"; tail -20 $$d.build.log; exit 1; }; \
 	$$d/sim $(if $(filter vcs,$(SIM)),$(VCS_RUN)) > $$d.run.log 2>&1; \
 	line=$$(command grep -m1 "^MULPIPE " $$d.run.log); \
-	[ $$(command grep -c "^RESULT: PASSED" $$d.run.log) -eq 1 ] && echo "mulpipe run: $$line" || { echo "mulpipe FAIL: $$c: $$line"; tail -20 $$d.run.log; exit 1; }
+	[ $$(command grep -c "^RESULT: PASSED" $$d.run.log) -eq 1 ] && echo "$(MP_TAG) run: $$line" || { echo "$(MP_TAG) FAIL: $$c: $$line"; tail -20 $$d.run.log; exit 1; }
 
 # expected $fatal per mode: 6 and 7 stop the build (elaboration), 8 stops the simulation at time 0
 CREDIT_FATAL_6 = credit_counter: CRW
@@ -281,7 +289,7 @@ $(CREDIT_FATALS): common-credit_fatal_%:
 
 .PHONY: common-pkg_fp32 common-pkg_bf16 common-pkg_int8 common-pkg_mutant common-dump32 common-ipu common-fpu common-truth common-credit \
         common-credit_lint $(CREDIT_RUNS) $(CREDIT_FATALS) common-mem common-mem_lint $(MEM_RUNS) common-mem_fatal \
-        common-mulpipe common-mulpipe_lint $(MP_RUNS)
+        common-mulpipe common-mulpipe_dsp common-mulpipe_lint $(MP_RUNS)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # The per-format units' direct reference benches: <unit>-verilator (its bench against its C reference through DPI), <unit>-vcs (the same bench
