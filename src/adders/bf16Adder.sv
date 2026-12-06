@@ -94,40 +94,34 @@ module bf16Adder #(
   end
 
   // Stage 1: unpack, classify, order the operands by magnitude.
-  always_ff @(posedge clk_i or negedge rstn_i) begin
-    if (!rstn_i) begin
-      s1_valid     <= 1'b0;
-      s1_exponent_diff  <= '0;
-      s1_big_significand   <= '0;
-      s1_small_significand <= '0;
-      s1_class     <= '0;
-    end else begin
-      s1_valid <= v_in;
-      if (v_in) begin
-        automatic logic [EXPONENT_WIDTH-1:0] exponent_a = a_in[DATA_WIDTH-2:MANTISSA_WIDTH], exponent_b = b_in[DATA_WIDTH-2:MANTISSA_WIDTH];
-        automatic logic zero_a = (exponent_a == '0), zero_b = (exponent_b == '0);
-        automatic logic [MANTISSA_WIDTH-1:0] mantissa_a = zero_a ? '0 : a_in[MANTISSA_WIDTH-1:0], mantissa_b = zero_b ? '0 : b_in[MANTISSA_WIDTH-1:0];
-        automatic logic inf_a = (exponent_a == EXPONENT_ALL_ONES) && (a_in[MANTISSA_WIDTH-1:0] == '0), inf_b = (exponent_b == EXPONENT_ALL_ONES) && (b_in[MANTISSA_WIDTH-1:0] == '0);
-        automatic logic nan_a = (exponent_a == EXPONENT_ALL_ONES) && (a_in[MANTISSA_WIDTH-1:0] != '0), nan_b = (exponent_b == EXPONENT_ALL_ONES) && (b_in[MANTISSA_WIDTH-1:0] != '0);
-        automatic logic signaling_nan_in = (nan_a && !a_in[MANTISSA_WIDTH-1]) || (nan_b && !b_in[MANTISSA_WIDTH-1]);
-        automatic logic inf_minus_inf = inf_a && inf_b && (a_in[DATA_WIDTH-1] != b_in[DATA_WIDTH-1]);
-        // |a| >= |b| without the zero masking: equal exponents are both zero or neither, so the raw mantissas decide (1.093-1.099 ns
-        // from POSTS d_a/d_b into these stage-1 registers in the bf16 top at fe83391)
-        automatic logic a_magnitude_ge_b = (exponent_a > exponent_b) ||
-                                           ((exponent_a == exponent_b) && (zero_a || (a_in[MANTISSA_WIDTH-1:0] >= b_in[MANTISSA_WIDTH-1:0])));
-        s1_class.invalid    <= inf_minus_inf || signaling_nan_in;
-        s1_class.nan    <= nan_a || nan_b || inf_minus_inf;
-        s1_class.inf    <= inf_a || inf_b;
-        s1_class.zero   <= zero_a && zero_b;
-        s1_class.bypass <= zero_a ^ zero_b;
-        s1_class.is_subtract    <= a_in[DATA_WIDTH-1] ^ b_in[DATA_WIDTH-1];
-        s1_class.big_exponent    <= (exponent_a >= exponent_b) ? exponent_a : exponent_b;  // the larger exponent: equal ones are the same
-        s1_class.sign   <= a_magnitude_ge_b ? a_in[DATA_WIDTH-1] : b_in[DATA_WIDTH-1];
-        s1_big_significand      <= a_magnitude_ge_b ? {!zero_a, mantissa_a} : {!zero_b, mantissa_b};
-        s1_small_significand    <= a_magnitude_ge_b ? {!zero_b, mantissa_b} : {!zero_a, mantissa_a};
-        s1_exponent_diff     <= (exponent_a >= exponent_b) ? exponent_a - exponent_b : exponent_b - exponent_a;  // equal exponents give 0 either way: the mantissa compare stays off this path (1.10 ns)
-      end
-    end
+  // Its data registers load every cycle, with no reset: stage 2 reads them only under s1_valid (the enable mux and the reset on
+  // s1_exponent_diff were part of a_in -> the compare -> s1_exponent_diff, the bf16 tops' LN_POST_ADD / LN_MAC_ADD, -0.11 / -0.12 ns at ee4faf2).
+  always_ff @(posedge clk_i or negedge rstn_i)
+    if (!rstn_i) s1_valid <= 1'b0;
+    else s1_valid <= v_in;
+  always_ff @(posedge clk_i) begin
+    automatic logic [EXPONENT_WIDTH-1:0] exponent_a = a_in[DATA_WIDTH-2:MANTISSA_WIDTH], exponent_b = b_in[DATA_WIDTH-2:MANTISSA_WIDTH];
+    automatic logic zero_a = (exponent_a == '0), zero_b = (exponent_b == '0);
+    automatic logic [MANTISSA_WIDTH-1:0] mantissa_a = zero_a ? '0 : a_in[MANTISSA_WIDTH-1:0], mantissa_b = zero_b ? '0 : b_in[MANTISSA_WIDTH-1:0];
+    automatic logic inf_a = (exponent_a == EXPONENT_ALL_ONES) && (a_in[MANTISSA_WIDTH-1:0] == '0), inf_b = (exponent_b == EXPONENT_ALL_ONES) && (b_in[MANTISSA_WIDTH-1:0] == '0);
+    automatic logic nan_a = (exponent_a == EXPONENT_ALL_ONES) && (a_in[MANTISSA_WIDTH-1:0] != '0), nan_b = (exponent_b == EXPONENT_ALL_ONES) && (b_in[MANTISSA_WIDTH-1:0] != '0);
+    automatic logic signaling_nan_in = (nan_a && !a_in[MANTISSA_WIDTH-1]) || (nan_b && !b_in[MANTISSA_WIDTH-1]);
+    automatic logic inf_minus_inf = inf_a && inf_b && (a_in[DATA_WIDTH-1] != b_in[DATA_WIDTH-1]);
+    // |a| >= |b| without the zero masking: equal exponents are both zero or neither, so the raw mantissas decide (1.093-1.099 ns
+    // from POSTS d_a/d_b into these stage-1 registers in the bf16 top at fe83391)
+    automatic logic a_magnitude_ge_b = (exponent_a > exponent_b) ||
+                                       ((exponent_a == exponent_b) && (zero_a || (a_in[MANTISSA_WIDTH-1:0] >= b_in[MANTISSA_WIDTH-1:0])));
+    s1_class.invalid    <= inf_minus_inf || signaling_nan_in;
+    s1_class.nan    <= nan_a || nan_b || inf_minus_inf;
+    s1_class.inf    <= inf_a || inf_b;
+    s1_class.zero   <= zero_a && zero_b;
+    s1_class.bypass <= zero_a ^ zero_b;
+    s1_class.is_subtract    <= a_in[DATA_WIDTH-1] ^ b_in[DATA_WIDTH-1];
+    s1_class.big_exponent    <= (exponent_a >= exponent_b) ? exponent_a : exponent_b;  // the larger exponent: equal ones are the same
+    s1_class.sign   <= a_magnitude_ge_b ? a_in[DATA_WIDTH-1] : b_in[DATA_WIDTH-1];
+    s1_big_significand      <= a_magnitude_ge_b ? {!zero_a, mantissa_a} : {!zero_b, mantissa_b};
+    s1_small_significand    <= a_magnitude_ge_b ? {!zero_b, mantissa_b} : {!zero_a, mantissa_a};
+    s1_exponent_diff     <= (exponent_a >= exponent_b) ? exponent_a - exponent_b : exponent_b - exponent_a;  // equal exponents give 0 either way: the mantissa compare stays off this path (1.10 ns)
   end
 
   // Stage 2: align the smaller significand.

@@ -145,7 +145,8 @@ KINDS = ("mul", "add", "cmp", "relu", "narrow", "requantize", "quantized_add")  
 
 def kind_lat(fmt, kind, data_width=None, ext_data_width=None):
     """A kind's latency, as the package's functions: fmt_mul's mul_latency (MUL_LATENCY into ACC_DATA_WIDTH from a narrower word, else LANE_MUL_LATENCY)
-    and fmt_add's add_latency (ADD_LATENCY at ACC_DATA_WIDTH, LANE_ADD_LATENCY otherwise); data_width defaults to DATA_WIDTH for fmt_mul, ACC_DATA_WIDTH for fmt_add."""
+    and fmt_add's add_latency without MESH (at ACC_DATA_WIDTH the plain fp32Adder, ADD_LATENCY - 1 in floats and ADD_LATENCY in int8; LANE_ADD_LATENCY
+    otherwise); data_width defaults to DATA_WIDTH for fmt_mul, ACC_DATA_WIDTH for fmt_add."""
     acc = get(fmt, "ACC_DATA_WIDTH")
     if kind == "mul":
         data_width = get(fmt, "DATA_WIDTH") if data_width is None else data_width
@@ -155,7 +156,9 @@ def kind_lat(fmt, kind, data_width=None, ext_data_width=None):
             return get(fmt, "MUL_LATENCY")  # fmt_mul is int8Multiplier at every width; the lane instantiates int16Multiplier itself
         return get(fmt, "MUL_LATENCY") if (ext_data_width == acc and data_width != acc) else get(fmt, "LANE_MUL_LATENCY")
     if kind == "add":
-        return get(fmt, "ADD_LATENCY") if data_width in (None, acc) else get(fmt, "LANE_ADD_LATENCY")
+        if data_width not in (None, acc):
+            return get(fmt, "LANE_ADD_LATENCY")
+        return get(fmt, "ADD_LATENCY") - (0 if fmt == "int8" else 1)  # the mesh's (fmt_add MESH) splits fp32Adder's sum over two stages
     return get(fmt, LAT_OF_KIND[kind]) if kind in LAT_OF_KIND else 0
 
 
@@ -186,8 +189,8 @@ def cflags(fmt, kind, data_width=None, ext_data_width=None):
 
 SPEC = {  # sienna-restructure "The format package and the define": fp32, bf16, int8
     "DATA_WIDTH": (32, 16, 8), "ACC_DATA_WIDTH": (32, 32, 32), "RESULT_DATA_WIDTH": (32, 16, 32), "BIAS_DATA_WIDTH": (32, 16, 32), "ACTIVATION_DATA_WIDTH": (32, 16, 16),
-    "MUL_LATENCY": (11, 5, 4), "ADD_LATENCY": (7, 7, 1), "LANE_MUL_LATENCY": (10, 4, 3), "POST_MUL_LATENCY": (10, 4, 3), "LANE_ADD_LATENCY": (7, 7, 0),
-    "HORNER_STEP_LATENCY": (17, 11, 6), "HORNER_COEFFICIENT_LAG": (10, 4, 5), "REQUANT_LATENCY": (0, 0, 9), "QUANT_ADD_LATENCY": (0, 0, 10), "DROPOUT_SCALE_LATENCY": (1, 1, 0),
+    "MUL_LATENCY": (11, 5, 4), "ADD_LATENCY": (8, 8, 1), "LANE_MUL_LATENCY": (10, 4, 3), "POST_MUL_LATENCY": (10, 4, 3), "LANE_ADD_LATENCY": (7, 7, 0),
+    "HORNER_STEP_LATENCY": (17, 11, 6), "HORNER_COEFFICIENT_LAG": (10, 4, 5), "REQUANT_LATENCY": (0, 0, 11), "QUANT_ADD_LATENCY": (0, 0, 11), "DROPOUT_SCALE_LATENCY": (1, 1, 0),
     "LOWEST_VALUE": (0xFF800000, 0xFF80, 0x80), "ONE_VALUE": (0x3F800000, 0x3F80, 1), "HAS_FLOAT_TAIL": (0, 1, 0), "HAS_REQUANT_EPILOGUE": (0, 0, 1),
     "HAS_RESIDUAL_ADD": (0, 0, 1), "EXPONENT_WIDTH": (8, 8, 0), "MANTISSA_WIDTH": (23, 7, 7),
 }
@@ -226,7 +229,7 @@ def selftest():
     for f in ("fp32", "bf16"):
         check(f"{f} bundles are 1-bit dummies", [width(f, t) for t in ("lane_params_t", "requant_params_t", "add_params_t", "lane_entry_t", "requant_scale_t")],
               [1, 1, 1, 1, 1])
-    check("kind latencies int8", [kind_lat("int8", k) for k in KINDS], [4, 1, 0, 0, 0, 9, 10])
+    check("kind latencies int8", [kind_lat("int8", k) for k in KINDS], [4, 1, 0, 0, 0, 11, 11])
     check("fmt_add latency by width", [kind_lat(f, "add", d) for f, d in (("fp32", 32), ("bf16", 32), ("bf16", 16), ("int8", 32))], [7, 7, 7, 1])
     check("fmt_mul latency by width", [kind_lat(f, "mul", d, e) for f, d, e in (("fp32", 32, 32), ("bf16", 16, 16), ("bf16", 16, 32), ("int8", 8, 16), ("int8", 8, 32))],
           [10, 4, 5, 4, 4])

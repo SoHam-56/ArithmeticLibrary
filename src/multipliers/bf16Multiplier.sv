@@ -60,9 +60,9 @@ module bf16Multiplier #(
   operation_class_t class_delay[PRODUCT_LATENCY];
   operation_class_t class_at_product;
   // The range from the exponent sum, and the normalized result.
-  logic product_ge_two, exponent_overflow, exponent_underflow;
-  logic [EXPONENT_WIDTH-1:0] result_exponent;
-  logic [MANTISSA_WIDTH-1:0] result_mantissa;
+  logic product_ge_two, exponent_overflow;
+  logic [DATA_WIDTH-1:0] result_g[2];  // the whole result word and its flags for each normalization, so the product's top bit only selects
+  logic overflow_g[2], underflow_g[2];
 
   // Integer formats have their own units (int8Multiplier, int32Adder): an int8 build must never fall through to this one.
   // a * b for 8-bit a and b in carry-save form {sum, carry}: sum + carry == a * b mod 2^16.
@@ -172,12 +172,30 @@ module bf16Multiplier #(
       exponent_underflow_g[g] = (class_at_product.exponent_sum < EXPONENT_SUM_WIDTH'(EXPONENT_BIAS)) ||
                                 ((class_at_product.exponent_sum == EXPONENT_SUM_WIDTH'(EXPONENT_BIAS)) && (g == 0));
     end
+  // Each normalization's result word and flags, the special cases first, from the class and that normalization's mantissa bits; the
+  // product's top bit (the end of the carry-save add's carry) selects between them at the last level (product_c -> the top bit -> the
+  // special-case chain into result_o was the bf16 tops' LN_SQ / LN_POST_MUL, -0.13 ns at ee4faf2).
   always_comb begin
-    product_ge_two     = significand_product[PRODUCT_WIDTH-1];
-    exponent_overflow  = (class_at_product.exponent_sum >= EXPONENT_SUM_WIDTH'(EXPONENT_INF_CODE + EXPONENT_BIAS));
-    exponent_underflow = exponent_underflow_g[product_ge_two];
-    result_exponent    = exponent_g[product_ge_two];
-    result_mantissa    = product_ge_two ? significand_product[PRODUCT_WIDTH-2-:MANTISSA_WIDTH] : significand_product[PRODUCT_WIDTH-3-:MANTISSA_WIDTH];
+    product_ge_two    = significand_product[PRODUCT_WIDTH-1];
+    exponent_overflow = (class_at_product.exponent_sum >= EXPONENT_SUM_WIDTH'(EXPONENT_INF_CODE + EXPONENT_BIAS));
+    for (int g = 0; g < 2; g++) begin
+      overflow_g[g]  = 1'b0;
+      underflow_g[g] = 1'b0;
+      if (class_at_product.nan) result_g[g] = CANONICAL_QNAN;
+      else if (class_at_product.inf) result_g[g] = {class_at_product.sign, EXPONENT_ALL_ONES, {MANTISSA_WIDTH{1'b0}}};
+      else if (class_at_product.zero) result_g[g] = {class_at_product.sign, {(DATA_WIDTH - 1) {1'b0}}};
+      else if (exponent_overflow) begin
+        result_g[g]   = {class_at_product.sign, EXPONENT_ALL_ONES, {MANTISSA_WIDTH{1'b0}}};
+        overflow_g[g] = 1'b1;
+      end else if (exponent_underflow_g[g]) begin
+        result_g[g]    = {class_at_product.sign, {(DATA_WIDTH - 1) {1'b0}}};
+        underflow_g[g] = 1'b1;
+      end else if (exponent_all_ones_g[g]) begin
+        result_g[g]   = {class_at_product.sign, EXPONENT_ALL_ONES, {MANTISSA_WIDTH{1'b0}}};
+        overflow_g[g] = 1'b1;
+      end else result_g[g] = {class_at_product.sign, exponent_g[g],
+                              (g == 1) ? significand_product[PRODUCT_WIDTH-2-:MANTISSA_WIDTH] : significand_product[PRODUCT_WIDTH-3-:MANTISSA_WIDTH]};
+    end
   end
 
   always_ff @(posedge clk_i or negedge rstn_i) begin
@@ -193,20 +211,10 @@ module bf16Multiplier #(
       underflow_o <= 1'b0;
       invalid_o   <= 1'b0;
       if (product_valid) begin
-        invalid_o <= class_at_product.invalid;
-        if (class_at_product.nan) result_o <= CANONICAL_QNAN;
-        else if (class_at_product.inf) result_o <= {class_at_product.sign, EXPONENT_ALL_ONES, {MANTISSA_WIDTH{1'b0}}};
-        else if (class_at_product.zero) result_o <= {class_at_product.sign, {(DATA_WIDTH - 1) {1'b0}}};
-        else if (exponent_overflow) begin
-          result_o   <= {class_at_product.sign, EXPONENT_ALL_ONES, {MANTISSA_WIDTH{1'b0}}};
-          overflow_o <= 1'b1;
-        end else if (exponent_underflow) begin
-          result_o    <= {class_at_product.sign, {(DATA_WIDTH - 1) {1'b0}}};
-          underflow_o <= 1'b1;
-        end else if (exponent_all_ones_g[product_ge_two]) begin
-          result_o   <= {class_at_product.sign, EXPONENT_ALL_ONES, {MANTISSA_WIDTH{1'b0}}};
-          overflow_o <= 1'b1;
-        end else result_o <= {class_at_product.sign, result_exponent, result_mantissa};
+        invalid_o   <= class_at_product.invalid;
+        result_o    <= result_g[product_ge_two];
+        overflow_o  <= overflow_g[product_ge_two];
+        underflow_o <= underflow_g[product_ge_two];
       end
     end
   end

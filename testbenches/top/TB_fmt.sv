@@ -16,9 +16,10 @@ module TB_fmt;
   parameter int MUL_EXT_DATA_WIDTH = MUL_DATA_WIDTH;  // bf16's PE product is 32
 `endif
   parameter int ADD_DATA_WIDTH = ACC_DATA_WIDTH;  // fmt_add's DATA_WIDTH: ACC_DATA_WIDTH (accumulator add), or bf16's lane width
+  parameter bit ADD_MESH = 1'b0;  // fmt_add's MESH: against the plain unit a cycle behind (fp32Adder's split sum: the same words a cycle later)
 
   // Each kind: its latency in the package, and whether it is combinational (no clock, no valid).
-  localparam int EXPECTED_LATENCY = (KIND == "mul") ? mul_latency(MUL_DATA_WIDTH, MUL_EXT_DATA_WIDTH) : (KIND == "add") ? add_latency(ADD_DATA_WIDTH) : 0;
+  localparam int EXPECTED_LATENCY = (KIND == "mul") ? mul_latency(MUL_DATA_WIDTH, MUL_EXT_DATA_WIDTH) : (KIND == "add") ? (ADD_MESH ? ADD_LATENCY : add_latency(ADD_DATA_WIDTH)) : 0;
   localparam bit IS_COMBINATIONAL = (KIND == "cmp") || (KIND == "relu");
 
   logic clk = 1'b0, rstn = 1'b0;
@@ -80,13 +81,24 @@ module TB_fmt;
     assign unit_result = 64'(unit_word);
   end else if (KIND == "add") begin : G_ADD
     logic [ADD_DATA_WIDTH-1:0] wrapper_word, unit_word;
-    fmt_add #(.DATA_WIDTH(ADD_DATA_WIDTH)) DUT (.clk_i(clk), .rstn_i(rstn), .valid_i(valid), .a_i(a[ADD_DATA_WIDTH-1:0]),
+    fmt_add #(.DATA_WIDTH(ADD_DATA_WIDTH), .MESH(ADD_MESH)) DUT (.clk_i(clk), .rstn_i(rstn), .valid_i(valid), .a_i(a[ADD_DATA_WIDTH-1:0]),
         .b_i(b[ADD_DATA_WIDTH-1:0]), .sum_o(wrapper_word), .done_o(dut_done));
 `ifdef FMT_INT8
     int32Adder REF (.clk_i(clk), .rstn_i(rstn), .valid_i(valid), .a_i(a[31:0]), .b_i(b[31:0]), .result_o(unit_word), .done_o(ref_done));
 `else
+    // the plain unit's inputs: with ADD_MESH a cycle late, so its words and done land with the split adder's
+    logic        ref_valid;
+    logic [31:0] ref_a, ref_b;
+    if (ADD_MESH) begin : G_REF_LATE
+      always_ff @(posedge clk or negedge rstn)
+        if (!rstn) ref_valid <= 1'b0;
+        else ref_valid <= valid;
+      always_ff @(posedge clk) {ref_a, ref_b} <= {a[31:0], b[31:0]};
+    end else begin : G_REF_NOW
+      assign {ref_valid, ref_a, ref_b} = {valid, a[31:0], b[31:0]};
+    end
     if (ADD_DATA_WIDTH == 32) begin : G_FP32
-      fp32Adder REF (.clk_i(clk), .rstn_i(rstn), .valid_i(valid), .A(a[31:0]), .B(b[31:0]), .result_o(unit_word), .done_o(ref_done), .overflow_o(),
+      fp32Adder REF (.clk_i(clk), .rstn_i(rstn), .valid_i(ref_valid), .A(ref_a), .B(ref_b), .result_o(unit_word), .done_o(ref_done), .overflow_o(),
           .underflow_o(), .invalid_o());
     end else begin : G_BF16
       bf16Adder REF (.clk_i(clk), .rstn_i(rstn), .valid_i(valid), .a_i(a[15:0]), .b_i(b[15:0]), .result_o(unit_word), .done_o(ref_done), .overflow_o(),

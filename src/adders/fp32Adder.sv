@@ -1,7 +1,9 @@
 `timescale 1ns / 100ps
 
 module fp32Adder #(
-    parameter bit CARRY_SELECT = 1'b0  // stage 3's add as a carry select: the fp32 PE's (1.07-1.08 ns there), not the lanes' (it cost them 0.007-0.03 ns)
+    parameter bit CARRY_SELECT = 1'b0,  // stage 3's add as a carry select (the fp32 PE's at 1.07-1.08 ns; it cost the lanes 0.007-0.03 ns)
+    parameter bit SPLIT_SUM = 1'b0  // the mesh's (fmt_add MESH): stage 3's add over two stages, eight in all (s2_man_big -> s3_sum limited
+                                    // the PE and reducer adds of 11 of 21 SMALL meshes at 21029b3, 0.81-0.88 ns); CARRY_SELECT then unused
 ) (
     input wire        clk_i,
     input wire        rstn_i,
@@ -64,6 +66,13 @@ module fp32Adder #(
   logic  [14:0] s3_lo;  // stage 3 as a carry select: the low 14 bits with their carry out, the high 14 for either carry (the one 28-bit
   logic  [13:0] s3_hi0, s3_hi1;  // add was the fp32 PE's 1.07-1.08 ns, s2_man_big -> s3_sum, in the compile_ultra N8/N16 meshes)
   meta_t        s3_meta;
+  // Stage 3a (SPLIT_SUM): the low 14 bits of the sum with their carry out, and the high halves of the operands; stage 3 adds the high
+  // halves with that carry, so s3_sum stays a register and s3 -> s4 is unchanged.
+  logic         s3a_valid;
+  logic  [14:0] s3a_lo;
+  logic  [12:0] s3a_big_hi, s3a_small_hi;
+  meta_t        s3a_meta;
+  logic  [13:0] s3a_hi;  // the high half of the sum, from stage 3a's registers
   // Stage 4: the sum and its leading zeros.
   logic         s4_valid;
   logic  [27:0] s4_sum;
@@ -208,14 +217,28 @@ module fp32Adder #(
   assign s3_hi0 = {1'b0, s2_man_big[26:14]} + {s2_meta.op_sub, s2_man_small[26:14]};
   assign s3_hi1 = {1'b0, s2_man_big[26:14]} + {s2_meta.op_sub, s2_man_small[26:14]} + 14'd1;
 
+  // Stage 3a (SPLIT_SUM only; unloaded otherwise): s3_lo, the low half's sum and carry, and the operands' high halves.
+  always_ff @(posedge clk_i or negedge rstn_i)
+    if (!rstn_i) s3a_valid <= 1'b0;
+    else s3a_valid <= s2_valid;
+  always_ff @(posedge clk_i)
+    if (s2_valid) begin
+      s3a_meta     <= s2_meta;
+      s3a_lo       <= s3_lo;
+      s3a_big_hi   <= s2_man_big[26:14];
+      s3a_small_hi <= s2_man_small[26:14];
+    end
+  assign s3a_hi = {1'b0, s3a_big_hi} + {s3a_meta.op_sub, s3a_small_hi} + 14'(s3a_lo[14]);
+
   // =========================================================================
   // STAGE 3: Add/Sub: big - small is big + ~small + 1 in 28 bits, so one add with op_sub as the carry in and the top bit
   // =========================================================================
   always_ff @(posedge clk_i) begin
-    s3_valid <= s2_valid;
-    if (s2_valid) begin
-      s3_meta <= s2_meta;
-      s3_sum  <= CARRY_SELECT ? {s3_lo[14] ? s3_hi1 : s3_hi0, s3_lo[13:0]}  // == {1'b0, big} + {op_sub, small} + op_sub
+    s3_valid <= SPLIT_SUM ? s3a_valid : s2_valid;
+    if (SPLIT_SUM ? s3a_valid : s2_valid) begin
+      s3_meta <= SPLIT_SUM ? s3a_meta : s2_meta;
+      s3_sum  <= SPLIT_SUM    ? {s3a_hi, s3a_lo[13:0]}  // == {1'b0, big} + {op_sub, small} + op_sub, a cycle later
+               : CARRY_SELECT ? {s3_lo[14] ? s3_hi1 : s3_hi0, s3_lo[13:0]}
                               : {1'b0, s2_man_big} + {s2_meta.op_sub, s2_man_small} + 28'(s2_meta.op_sub);
     end
   end

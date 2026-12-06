@@ -1,12 +1,15 @@
 `timescale 1ns / 100ps
 
 // intMulPipe against a_i * b_i: every corner pair (the extremes, zero, plus and minus one, and their neighbours), then random pairs,
-// back to back with a bubble every 17th issue; the latency must be STAGES. Build with -GAW= -GBW= -GSTAGES= for each use.
+// back to back with a bubble every 17th issue; the latency must be STAGES. Build with -GAW= -GBW= -GSTAGES= (and -GS1_LEVELS=,
+// -GS2_LEVELS=, -GINNER_EN= where the use sets them) for each use.
 module TB_intMulPipe #(
     parameter int AW     = 16,
     parameter int BW     = 16,
     parameter int STAGES = 2,
     parameter int S1_LEVELS = -1,
+    parameter int S2_LEVELS = -1,
+    parameter bit INNER_EN = 1'b1,
     parameter int RANDOM = 20000
 );
   localparam int W = AW + BW;
@@ -18,7 +21,7 @@ module TB_intMulPipe #(
   logic signed [BW-1:0] b = '0;
   logic signed [W-1:0] res;
   logic done;
-  intMulPipe #(.AW(AW), .BW(BW), .STAGES(STAGES), .S1_LEVELS(S1_LEVELS)) dut (
+  intMulPipe #(.AW(AW), .BW(BW), .STAGES(STAGES), .S1_LEVELS(S1_LEVELS), .S2_LEVELS(S2_LEVELS), .INNER_EN(INNER_EN)) dut (
       .clk_i(clk), .rstn_i(rstn), .valid_i(valid), .a_i(a), .b_i(b), .result_o(res), .done_o(done));
 
   // Expected products in issue order; checked as done_o returns them.
@@ -100,7 +103,8 @@ module TB_intMulPipe #(
       errs++;
       $display("[FAIL] latency %0d, STAGES %0d", lat, STAGES);
     end
-    $display("MULPIPE AW=%0d BW=%0d STAGES=%0d: %0d products, %0d errors, latency %0d", AW, BW, STAGES, checked, errs, lat);
+    $display("MULPIPE AW=%0d BW=%0d STAGES=%0d S1_LEVELS=%0d S2_LEVELS=%0d INNER_EN=%0d: %0d products, %0d errors, latency %0d", AW, BW,
+             STAGES, S1_LEVELS, S2_LEVELS, INNER_EN, checked, errs, lat);
     if (errs == 0 && checked == NC * NC + RANDOM) $display("RESULT: PASSED");
     else $display("RESULT: FAILED");
     $finish;
