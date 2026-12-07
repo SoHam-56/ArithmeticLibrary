@@ -229,18 +229,35 @@ module mem_bank_sp #(
     input  logic [WIDTH-1:0] wdata_i,
     output logic [WIDTH-1:0] rdata_o
 );
-  logic [WIDTH-1:0] mem[ROWS];
-  always_ff @(posedge clk_i)
-    if (we_i) begin
-      for (int u = 0; u < MU; u++) if (wmask_i[u]) mem[addr_i][u*MASK_W+:MASK_W] <= wdata_i[u*MASK_W+:MASK_W];
-    end else if (re_i) rdata_o <= mem[addr_i];
+  // FPGA: a bank of up to 64 rows in LUT RAM (Vivado would give a few hundred bits a whole block RAM); deeper ones as Vivado chooses.
+  // Literal attributes (Vivado takes no parameter there); other tools ignore them, and an ASIC flow replaces the module by name.
+  if (ROWS <= 64) begin : G_DIST
+    (* ram_style = "distributed" *) logic [WIDTH-1:0] mem[ROWS];
+    always_ff @(posedge clk_i)
+      if (we_i) begin
+        for (int u = 0; u < MU; u++) if (wmask_i[u]) mem[addr_i][u*MASK_W+:MASK_W] <= wdata_i[u*MASK_W+:MASK_W];
+      end else if (re_i) rdata_o <= mem[addr_i];
 `ifndef SYNTHESIS
 `ifndef NO_ZERO_INIT
-  if (ZERO_INIT) begin : G_INIT
-    initial for (int i = 0; i < ROWS; i++) mem[i] = '0;
+    if (ZERO_INIT) begin : G_INIT
+      initial for (int i = 0; i < ROWS; i++) mem[i] = '0;
+    end
+`endif
+`endif
+  end else begin : G_AUTO
+    logic [WIDTH-1:0] mem[ROWS];
+    always_ff @(posedge clk_i)
+      if (we_i) begin
+        for (int u = 0; u < MU; u++) if (wmask_i[u]) mem[addr_i][u*MASK_W+:MASK_W] <= wdata_i[u*MASK_W+:MASK_W];
+      end else if (re_i) rdata_o <= mem[addr_i];
+`ifndef SYNTHESIS
+`ifndef NO_ZERO_INIT
+    if (ZERO_INIT) begin : G_INIT
+      initial for (int i = 0; i < ROWS; i++) mem[i] = '0;
+    end
+`endif
+`endif
   end
-`endif
-`endif
 endmodule
 
 // One SRAM bank as a dual-port macro sees it: a write on waddr_i and a read on raddr_i each cycle, the read word on rdata_o the cycle after
@@ -262,17 +279,32 @@ module mem_bank_dp #(
     input  logic [  RAW-1:0] raddr_i,
     output logic [WIDTH-1:0] rdata_o
 );
-  logic [WIDTH-1:0] mem[ROWS];
-  always_ff @(posedge clk_i) begin
-    if (we_i) for (int u = 0; u < MU; u++) if (wmask_i[u]) mem[waddr_i][u*MASK_W+:MASK_W] <= wdata_i[u*MASK_W+:MASK_W];
-    if (re_i) rdata_o <= mem[raddr_i];
-  end
+  if (ROWS <= 64) begin : G_DIST  // as mem_bank_sp
+    (* ram_style = "distributed" *) logic [WIDTH-1:0] mem[ROWS];
+    always_ff @(posedge clk_i) begin
+      if (we_i) for (int u = 0; u < MU; u++) if (wmask_i[u]) mem[waddr_i][u*MASK_W+:MASK_W] <= wdata_i[u*MASK_W+:MASK_W];
+      if (re_i) rdata_o <= mem[raddr_i];
+    end
 `ifndef SYNTHESIS
 `ifndef NO_ZERO_INIT
-  if (ZERO_INIT) begin : G_INIT
-    initial for (int i = 0; i < ROWS; i++) mem[i] = '0;
+    if (ZERO_INIT) begin : G_INIT
+      initial for (int i = 0; i < ROWS; i++) mem[i] = '0;
+    end
+`endif
+`endif
+  end else begin : G_AUTO
+    logic [WIDTH-1:0] mem[ROWS];
+    always_ff @(posedge clk_i) begin
+      if (we_i) for (int u = 0; u < MU; u++) if (wmask_i[u]) mem[waddr_i][u*MASK_W+:MASK_W] <= wdata_i[u*MASK_W+:MASK_W];
+      if (re_i) rdata_o <= mem[raddr_i];
+    end
+`ifndef SYNTHESIS
+`ifndef NO_ZERO_INIT
+    if (ZERO_INIT) begin : G_INIT
+      initial for (int i = 0; i < ROWS; i++) mem[i] = '0;
+    end
+`endif
+`endif
   end
-`endif
-`endif
 endmodule
 /* verilator lint_on DECLFILENAME */

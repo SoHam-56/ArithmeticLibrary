@@ -201,8 +201,25 @@ MEM_SRC  = $(SRC)/mem/mem_array.sv
 MEM_RUNS = $(addprefix common-mem_run_,0 1 2)
 MEM_BUILD = $(if $(filter vcs,$(SIM)),$(call vcs_build,TB_mem_array,$$d,$(MEM_SRC) $(TBU)/TB_mem_array.sv,$(1)),verilator $(CM_FLAGS) --top-module TB_mem_array $(2) --Mdir $$d $(MEM_SRC) $(TBU)/TB_mem_array.sv -o sim)
 
-common-mem: common-mem_lint $(MEM_RUNS) common-mem_fatal
-	@echo "mem OK: 4 of 4 checks passed"
+common-mem: common-mem_lint $(MEM_RUNS) common-mem_fatal common-mem_banked
+	@echo "mem OK: 5 of 5 checks passed"
+
+# The banked mappings (IMPL SP / DP, mem_bank_sp / mem_bank_dp) against the flop array: TB_mem_banked with 16-row banks (the
+# distributed-RAM branch) and 256-row banks (the other), then FAULT 1, where a_bank_ports must fire.
+MB_BUILD = $(if $(filter vcs,$(SIM)),$(call vcs_build,TB_mem_banked,$$d,$(MEM_SRC) $(TBU)/TB_mem_banked.sv,$(1)),verilator $(CM_FLAGS) --top-module TB_mem_banked $(2) --Mdir $$d $(MEM_SRC) $(TBU)/TB_mem_banked.sv -o sim)
+common-mem_banked:
+	@for c in "64 4 0" "512 2 0" "64 4 1"; do set -- $$c; d=$(CM_V)/mem_banked_$$1_$$3; rm -rf $$d; mkdir -p $(CM_V); \
+	  $(call MB_BUILD,-pvalue+TB_mem_banked.DEPTH=$$1 -pvalue+TB_mem_banked.BANKS=$$2 -pvalue+TB_mem_banked.FAULT=$$3,-GDEPTH=$$1 -GBANKS=$$2 -GFAULT=$$3 -GCYCLES=20000) > $$d.build.log 2>&1 \
+	    || { echo "mem banked FAIL: DEPTH=$$1 FAULT=$$3: BUILD FAILED"; tail -20 $$d.build.log; exit 1; }; \
+	  $$d/sim $(if $(filter vcs,$(SIM)),$(VCS_RUN)) > $$d.run.log 2>&1; \
+	  if [ $$3 = 0 ]; then \
+	    [ $$(command grep -c "^RESULT: PASSED" $$d.run.log) -eq 1 ] && echo "mem banked: $$(command grep -m1 '^TB_mem_banked' $$d.run.log)" \
+	      || { echo "mem banked FAIL: DEPTH=$$1"; tail -20 $$d.run.log; exit 1; }; \
+	  else \
+	    command grep -q "a_bank_ports" $$d.run.log && echo "mem banked fault: a_bank_ports fired" \
+	      || { echo "mem banked FAIL: FAULT 1 did not fire a_bank_ports"; tail -20 $$d.run.log; exit 1; }; \
+	  fi; \
+	done
 
 common-mem_lint:
 ifeq ($(SIM),vcs)
