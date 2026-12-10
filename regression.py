@@ -45,6 +45,7 @@ NEW_UNITS = (("bf16Multiplier", "bf16Multiplier", "verilator"), ("bf16Adder", "b
              ("int24Multiplier", "int24Multiplier", "verilator"), ("int32Adder", "int32Adder", "verilator"))  # the per-format units
 POINTS += [(u, t, TB + (rf"^{top}: \d+ .* 0 errors", ), TB_BAD, True) for u, top, t in NEW_UNITS]  # each on its direct reference bench
 POINTS += [(u, "lint", (rf"^lint {top}: 0 warnings, 0 errors$",), LINT_BAD, True) for u, top, _ in NEW_UNITS]  # lint clean; make fmt-equiv
+POINTS += [("bf16WideMultiplier", "dsp", TB + (r"^bf16WideMultiplier: \d+ .* 0 errors", r"^lint bf16WideMultiplier FPGA_DSP: 0 warnings, 0 errors$"), TB_BAD, True)]  # the FPGA build's DSP product
 MUTANT_OK = (r"^mutant \S+ caught by its bench: ",)
 MUTANT_BAD = (r"SURVIVED", r"^mutant \S+ FAIL")
 POINTS += [(u, "mutant", MUTANT_OK, MUTANT_BAD, False) for u, *_ in NEW_UNITS]  # testbenches/units/<unit>_mutant.sed: a planted fault the unit's own bench must fail
@@ -92,6 +93,7 @@ VERILATOR_ONLY = {  # point (or target) -> why it means nothing under VCS
     "fmt/mutants": "each kill is judged by TB_fmt and by a Verilator C++ sweep harness (sweep_fmt.cpp drives a Verilated model)",
     "fmt/lint_tops": "verilator --lint-only against Verilator's recorded lint baseline; the unit lint points run VCS's +lint=all",
     "fmt/equiv_quick": "a Verilator C++ harness (eq_fmt.cpp drives Verilated models)",
+    "bf16WideMultiplier/dsp": "the FPGA-only DSP product (FPGA_DSP) on the Verilator SoftFloat bench; the ASIC flow never sets FPGA_DSP",
 }
 VCS_LINT_LABELS = {"intAdder/lint": ("intAdder",), "intMultiplier/lint": ("intMultiplier W=8", "intMultiplier W=16"),
                    "int8Requantizer/lint": ("int8Requantizer", "int8Requantizer (assertions)"),

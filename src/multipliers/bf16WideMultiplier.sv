@@ -29,13 +29,24 @@ module bf16WideMultiplier #(
   // Stage 1: the classes, the exponent sum, the partial products through their first compressor level.
   logic s1_valid, s1_sign, s1_nan, s1_inf, s1_zero, s1_invalid;
   logic [EXPONENT_WIDTH:0] s1_exp_sum;  // exponent_a + exponent_b; the rebias to fp32's is stage 2's (one 12-bit three-term add in stage 1 was N16 T2's b_q -> s1_exp)
+`ifdef FPGA_DSP
+  // FPGA_DSP (an FPGA-only define; the ASIC build never sets it): the 8x8 significand product in a DSP slice in stage 2 (s2_product_c 0),
+  // the significands registered in stage 1 in place of the partial products; same cycles and words.
+  logic [SIGNIFICAND_WIDTH-1:0] s1_sig_a, s1_sig_b;
+`else
   logic [PRODUCT_WIDTH-1:0] s1_pp[6];  // the significand product's partial products after their first compressor level (8 -> 6 rows)
+`endif
   // Stage 2: the significand product.
   logic s2_valid, s2_sign, s2_nan, s2_inf, s2_zero, s2_invalid;
   logic signed [11:0] s2_exp;
   logic [PRODUCT_WIDTH-1:0] s2_significand_product;  // s2_product_s + s2_product_c, added in stage 3
+`ifdef FPGA_DSP
+  (* use_dsp = "yes" *) logic [PRODUCT_WIDTH-1:0] s2_product_s;  // the DSP's product
+  logic [PRODUCT_WIDTH-1:0] s2_product_c;  // 0
+`else
   logic [PRODUCT_WIDTH-1:0] s2_product_s, s2_product_c;  // the product in carry-save form (the 8x8 multiply in stage 2 was the bf16 PE's 1.02-1.03 ns;
                                                           // the partial products and the whole tree in stage 2 were N16 T4's 0.967, s1_significand_b -> s2_product_s)
+`endif
   // Stage 3: the significand product's add, registered with the class and exponent (the add, its top bit into the normalization and the
   // special cases in one stage were the bf16 meshes' 0.87-0.98 ns at 0.8, s2_product -> result_o).
   logic s3_valid, s3_sign, s3_nan, s3_inf, s3_zero, s3_invalid;
@@ -109,7 +120,11 @@ module bf16WideMultiplier #(
       s1_inf     <= inf_a || inf_b;
       s1_zero    <= zero_a || zero_b;
       s1_exp_sum <= {1'b0, exponent_a} + {1'b0, exponent_b};
+`ifdef FPGA_DSP
+      {s1_sig_a, s1_sig_b} <= {1'b1, a_q[MANTISSA_WIDTH-1:0], 1'b1, b_q[MANTISSA_WIDTH-1:0]};
+`else
       {s1_pp[5], s1_pp[4], s1_pp[3], s1_pp[2], s1_pp[1], s1_pp[0]} <= pp_level1({1'b1, a_q[MANTISSA_WIDTH-1:0]}, {1'b1, b_q[MANTISSA_WIDTH-1:0]});
+`endif
     end
   end
 
@@ -123,7 +138,11 @@ module bf16WideMultiplier #(
     if (s1_valid) begin
       {s2_sign, s2_nan, s2_inf, s2_zero, s2_invalid} <= {s1_sign, s1_nan, s1_inf, s1_zero, s1_invalid};
       s2_exp <= $signed({3'b0, s1_exp_sum}) - 12'(2 * EXPONENT_BIAS) + 12'sd127;  // the product's fp32-biased exponent before normalization
+`ifdef FPGA_DSP
+      {s2_product_s, s2_product_c} <= {PRODUCT_WIDTH'(s1_sig_a) * PRODUCT_WIDTH'(s1_sig_b), PRODUCT_WIDTH'(0)};
+`else
       {s2_product_s, s2_product_c} <= product_cs(s1_pp);
+`endif
     end
   end
 

@@ -171,6 +171,83 @@ package sienna_fmt_pkg;
   localparam logic [DATA_WIDTH-1:0] DROPOUT_KEEP_SCALE = 32'h40000000;  // 2.0
 `endif
 
+  // Field access to the int8 bundles for code every format compiles. In floats the bundles are 1-bit placeholders, and Vivado rejects a
+  // field select on one even inside a generate branch the float build never elaborates (Synth 8-11297), where Verilator, xsim, VCS and DC
+  // accept it; so code outside the format package reads and writes their fields only through these functions, which return the field in
+  // int8 and zeros (of the field's width) in floats. Prefixes: lp_ lane_params_t, le_ lane_entry_t, ap_ add_params_t, rs_ requant_scale_t.
+`ifdef FMT_INT8
+  /* verilator lint_off UNUSEDSIGNAL */  // each accessor reads one field of its argument
+  function automatic logic [15:0] lp_in_rescale_mantissa(input lane_params_t x); return x.in_rescale_mantissa; endfunction
+  function automatic logic [4:0] lp_in_rescale_shift(input lane_params_t x); return x.in_rescale_shift; endfunction
+  function automatic logic [7:0] lp_in_zero_point(input lane_params_t x); return x.in_zero_point; endfunction
+  function automatic logic [23:0] lp_selu_out_mantissa(input lane_params_t x); return x.selu_out_mantissa; endfunction
+  function automatic logic [5:0] lp_selu_out_shift(input lane_params_t x); return x.selu_out_shift; endfunction
+  function automatic logic [7:0] lp_selu_out_zero_point(input lane_params_t x); return x.selu_out_zero_point; endfunction
+  function automatic logic [7:0] le_zero_point(input lane_entry_t x); return x.zero_point; endfunction
+  function automatic logic [7:0] le_act_min(input lane_entry_t x); return x.act_min; endfunction
+  function automatic logic [7:0] le_act_max(input lane_entry_t x); return x.act_max; endfunction
+  function automatic logic [15:0] le_in_rescale_mantissa(input lane_entry_t x); return x.in_rescale_mantissa; endfunction
+  function automatic logic [4:0] le_in_rescale_shift(input lane_entry_t x); return x.in_rescale_shift; endfunction
+  function automatic logic [23:0] le_selu_out_mantissa(input lane_entry_t x); return x.selu_out_mantissa; endfunction
+  function automatic logic [5:0] le_selu_out_shift(input lane_entry_t x); return x.selu_out_shift; endfunction
+  function automatic logic [7:0] le_selu_out_zero_point(input lane_entry_t x); return x.selu_out_zero_point; endfunction
+  function automatic logic [7:0] ap_in1_zero_point(input add_params_t x); return x.in1_zero_point; endfunction
+  function automatic logic [7:0] ap_in2_zero_point(input add_params_t x); return x.in2_zero_point; endfunction
+  function automatic logic [31:0] ap_in1_mantissa(input add_params_t x); return x.in1_mantissa; endfunction
+  function automatic logic [31:0] ap_in2_mantissa(input add_params_t x); return x.in2_mantissa; endfunction
+  function automatic logic [5:0] ap_shift(input add_params_t x); return x.shift; endfunction
+  function automatic logic [7:0] ap_out_zero_point(input add_params_t x); return x.out_zero_point; endfunction
+  function automatic logic [7:0] ap_act_min(input add_params_t x); return x.act_min; endfunction
+  function automatic logic [7:0] ap_act_max(input add_params_t x); return x.act_max; endfunction
+  function automatic logic [23:0] rs_mantissa(input requant_scale_t x); return x.mantissa; endfunction
+  function automatic logic [5:0] rs_shift(input requant_scale_t x); return x.shift; endfunction
+  // the residual ADD set's overrides (sienna_sched): unity scales, the requantize entry's zero point and clamp, the ADD's in1 zero point
+  function automatic requant_scale_t rs_unity(); requant_scale_t r; r.mantissa = 24'h80_0000; r.shift = 6'd23; return r; endfunction
+  function automatic lane_entry_t le_add_out(input lane_entry_t x);
+    lane_entry_t r = x; r.zero_point = '0; r.act_min = 8'h80; r.act_max = 8'h7F; return r;
+  endfunction
+  function automatic add_params_t ap_with_in1_zp(input add_params_t x, input logic [7:0] zp); add_params_t r = x; r.in1_zero_point = zp; return r; endfunction
+  // a lane's parameters from their fields (sienna_pipe's g_par)
+  function automatic lane_params_t lp_make(input logic [15:0] mx, input logic [4:0] shx, input logic [7:0] zp, input logic [23:0] mout,
+                                           input logic [5:0] shout, input logic [7:0] zout);
+    lane_params_t r; r.in_rescale_mantissa = mx; r.in_rescale_shift = shx; r.in_zero_point = zp; r.selu_out_mantissa = mout;
+    r.selu_out_shift = shout; r.selu_out_zero_point = zout; return r;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [15:0] lp_in_rescale_mantissa(input lane_params_t x); return '0; endfunction
+  function automatic logic [4:0] lp_in_rescale_shift(input lane_params_t x); return '0; endfunction
+  function automatic logic [7:0] lp_in_zero_point(input lane_params_t x); return '0; endfunction
+  function automatic logic [23:0] lp_selu_out_mantissa(input lane_params_t x); return '0; endfunction
+  function automatic logic [5:0] lp_selu_out_shift(input lane_params_t x); return '0; endfunction
+  function automatic logic [7:0] lp_selu_out_zero_point(input lane_params_t x); return '0; endfunction
+  function automatic logic [7:0] le_zero_point(input lane_entry_t x); return '0; endfunction
+  function automatic logic [7:0] le_act_min(input lane_entry_t x); return '0; endfunction
+  function automatic logic [7:0] le_act_max(input lane_entry_t x); return '0; endfunction
+  function automatic logic [15:0] le_in_rescale_mantissa(input lane_entry_t x); return '0; endfunction
+  function automatic logic [4:0] le_in_rescale_shift(input lane_entry_t x); return '0; endfunction
+  function automatic logic [23:0] le_selu_out_mantissa(input lane_entry_t x); return '0; endfunction
+  function automatic logic [5:0] le_selu_out_shift(input lane_entry_t x); return '0; endfunction
+  function automatic logic [7:0] le_selu_out_zero_point(input lane_entry_t x); return '0; endfunction
+  function automatic logic [7:0] ap_in1_zero_point(input add_params_t x); return '0; endfunction
+  function automatic logic [7:0] ap_in2_zero_point(input add_params_t x); return '0; endfunction
+  function automatic logic [31:0] ap_in1_mantissa(input add_params_t x); return '0; endfunction
+  function automatic logic [31:0] ap_in2_mantissa(input add_params_t x); return '0; endfunction
+  function automatic logic [5:0] ap_shift(input add_params_t x); return '0; endfunction
+  function automatic logic [7:0] ap_out_zero_point(input add_params_t x); return '0; endfunction
+  function automatic logic [7:0] ap_act_min(input add_params_t x); return '0; endfunction
+  function automatic logic [7:0] ap_act_max(input add_params_t x); return '0; endfunction
+  function automatic logic [23:0] rs_mantissa(input requant_scale_t x); return '0; endfunction
+  function automatic logic [5:0] rs_shift(input requant_scale_t x); return '0; endfunction
+  function automatic requant_scale_t rs_unity(); return '0; endfunction
+  function automatic lane_entry_t le_add_out(input lane_entry_t x); return x; endfunction
+  function automatic add_params_t ap_with_in1_zp(input add_params_t x, input logic [7:0] zp); return x; endfunction
+  function automatic lane_params_t lp_make(input logic [15:0] mx, input logic [4:0] shx, input logic [7:0] zp, input logic [23:0] mout,
+                                           input logic [5:0] shout, input logic [7:0] zout); return '0; endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+`endif
+
   // fmt_add's latency at data_width without MESH: at ACC_DATA_WIDTH the plain fp32Adder, one stage under the mesh's (int8's int32Adder,
   // ADD_LATENCY), else the float lane add LANE_ADD_LATENCY. The mesh's add (MESH) takes ADD_LATENCY.
   function automatic int add_latency(input int data_width);

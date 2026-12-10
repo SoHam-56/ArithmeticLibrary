@@ -358,6 +358,11 @@ BOOTH_KARATSUBA = $(SRC)/multipliers/R4Booth.sv $(SRC)/multipliers/karatsubaUnsi
 $(eval $(call ref_bench,bf16Multiplier,BF16,$(BOOTH_KARATSUBA),sf,sf,sign_of_a_only,multipliers))
 $(eval $(call ref_bench,bf16Adder,BF16,,sf,sf,carry_exponent_kept,adders))
 $(eval $(call ref_bench,bf16WideMultiplier,BF16,,sf,sf,product_lsb_dropped,multipliers))
+# The FPGA build's significand product (FPGA_DSP: the 8x8 multiply in a DSP slice) on the same SoftFloat bench, bit for bit, and its lint.
+bf16WideMultiplier-dsp:
+	@$(MAKE) --no-print-directory bf16WideMultiplier-verilator EXTRA_FLAGS=-DFPGA_DSP BENCH_DIR=$(ROOT)/Verilator/bf16WideMultiplier/sf_dsp
+	@bash $(SCRIPTS)/lint.sh "lint bf16WideMultiplier FPGA_DSP" -Wall -Wno-fatal -DSYNTHESIS -DFPGA_DSP --top-module bf16WideMultiplier $(bf16WideMultiplier_DESIGN)
+.PHONY: bf16WideMultiplier-dsp
 $(eval $(call ref_bench,int8Multiplier,INT8,$(SRC)/multipliers/intMulPipe.sv,int,ref,b_sign_flipped,multipliers))
 $(eval $(call ref_bench,int16Multiplier,INT8,$(SRC)/multipliers/intMulPipe.sv,int,ref,b_sign_flipped,multipliers))
 $(eval $(call ref_bench,int24Multiplier,INT8,$(SRC)/multipliers/intMulPipe.sv,int,ref,a_plus_one,multipliers))
