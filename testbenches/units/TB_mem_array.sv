@@ -29,7 +29,8 @@ module TB_mem_array #(parameter int MODE = 0, parameter int CYCLES = 4000);
 
   logic [WIDTH-1:0] model[DEPTH];
   logic [NR-1:0][WIDTH-1:0] held;  // what each sync port must show: the row at its last enabled read
-  int errors = 0, reads = 0, collisions = 0, holds = 0;
+  logic [NR-1:0] loaded;  // the sync port has had an enabled read: its register is undefined before that (mem_array resets nothing, D-8)
+  int errors = 0, reads = 0, collisions = 0, holds = 0, unloaded = 0;
 
   function automatic logic [WIDTH-1:0] rnd_row();
     logic [WIDTH-1:0] r;
@@ -39,7 +40,7 @@ module TB_mem_array #(parameter int MODE = 0, parameter int CYCLES = 4000);
 
   initial begin
     for (int i = 0; i < DEPTH; i++) model[i] = '0;
-    we = '0; re = '0; waddr = '0; raddr = '0; wmask = '0; wdata = '0; held = '0;
+    we = '0; re = '0; waddr = '0; raddr = '0; wmask = '0; wdata = '0; held = '0; loaded = '0;
     repeat (2) @(posedge clk);
     for (int c = 0; c < CYCLES; c++) begin
       // Drive the cycle's ports just after the edge.
@@ -67,7 +68,10 @@ module TB_mem_array #(parameter int MODE = 0, parameter int CYCLES = 4000);
       @(posedge clk);
       // The edge: sync ports sample the rows as they were, then the writes land (higher port wins per unit).
       for (int p = 0; p < NR; p++)
-        if (SYNC && re[p]) held[p] = model[raddr[p]];
+        if (SYNC && re[p]) begin
+          held[p] = model[raddr[p]];
+          loaded[p] = 1'b1;
+        end
         else if (SYNC) holds++;
       for (int p = 0; p < NW; p++)
         if (we[p]) begin
@@ -78,6 +82,10 @@ module TB_mem_array #(parameter int MODE = 0, parameter int CYCLES = 4000);
       if (SYNC) begin
         #1;
         for (int p = 0; p < NR; p++) begin
+          if (!loaded[p]) begin
+            unloaded++;
+            continue;
+          end
           reads++;
           if (rdata[p] !== held[p]) begin
             errors++;
@@ -86,7 +94,8 @@ module TB_mem_array #(parameter int MODE = 0, parameter int CYCLES = 4000);
         end
       end
     end
-    $display("MEM_ARRAY MODE=%0d: %0d reads, %0d same-row write collisions, %0d held reads, %0d errors", MODE, reads, collisions, holds, errors);
+    $display("MEM_ARRAY MODE=%0d: %0d reads, %0d same-row write collisions, %0d held reads, %0d errors (%0d checks before a port's first read skipped)", MODE, reads,
+             collisions, holds, errors, unloaded);
     if (errors == 0 && reads > 0 && (NW == 1 || collisions > 0) && (!SYNC || holds > 0)) $display("RESULT: PASSED");
     else $display("RESULT: FAILED");
     $finish;
